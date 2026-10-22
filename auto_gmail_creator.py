@@ -130,6 +130,8 @@ def run_creation_flow(num_accounts, warmup_minutes=10, flow_mode='standard', use
             proxy = proxy_manager.get_best() or proxy_manager.get_next()
 
             success = False
+            err = ""
+            fatal_qr = False
             max_retries = 2 if proxy_manager.count > 1 else 1
 
             for attempt in range(max_retries):
@@ -154,7 +156,7 @@ def run_creation_flow(num_accounts, warmup_minutes=10, flow_mode='standard', use
                 try:
                     if engine == 'playwright':
                         from core.runners import run_playwright_flow
-                        success = run_playwright_flow(
+                        success, err = run_playwright_flow(
                             i, num_accounts, username, first_name, last_name,
                             password, progress, current, proxy,
                             use_sms_api=use_sms_api, flow_mode=flow_mode,
@@ -180,6 +182,21 @@ def run_creation_flow(num_accounts, warmup_minutes=10, flow_mode='standard', use
 
                 if success:
                     break
+
+                # A QR challenge needs a real phone. Retrying with another
+                # proxy just repeats it, so stop the whole batch instead.
+                if err == "qr_blocked":
+                    fatal_qr = True
+                    break
+
+            if fatal_qr:
+                print_error(
+                    "Google presented a QR challenge, which can only be completed by "
+                    "scanning with a physical phone. Stopping the batch - no further "
+                    "attempts will be made."
+                )
+                failures += 1
+                break
 
             if success:
                 successes += 1

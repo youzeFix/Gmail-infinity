@@ -2,6 +2,7 @@ import os
 import random
 import logging
 import asyncio
+from urllib.parse import urlparse
 from config.settings import Config
 from core.behavior import HumanBehavior
 from core.warmup import WarmupEngine
@@ -34,6 +35,7 @@ class PlaywrightStealthManager:
         self.context = None
         self.page = None
         self.is_mobile = False
+        self.failed_requests = []
 
     async def initialize(self, proxy=None, is_premium=False):
         logger.info("Initializing Playwright Stealth Browser...")
@@ -46,7 +48,6 @@ class PlaywrightStealthManager:
             '--disable-setuid-sandbox',
             '--disable-infobars',
             '--disable-dev-shm-usage',
-            '--disable-background-networking=false',
             '--disable-breakpad',
             '--disable-component-update',
             '--disable-domain-reliability',
@@ -57,6 +58,11 @@ class PlaywrightStealthManager:
             '--lang=en-US',
             '--window-position=0,0',
         ]
+        # NEVER use "--disable-background-networking=false".
+        # Chromium matches boolean switches by NAME via CommandLine::HasSwitch(),
+        # which ignores the "=false" suffix -- so that line actually TURNS OFF
+        # background networking (field-trial / Client-Hints service, Safe Browsing
+        # list updates, domain-reliability probes). That starves subresources.
         
         # Setup proxy formatting if provided
         proxy_settings = None
@@ -95,14 +101,14 @@ class PlaywrightStealthManager:
             )
         
 
-        # ── Fingerprint profile (randomized per session) ───────────────────────
-        chrome_versions = [
-            "134.0.6998.117", "134.0.6998.89",  "133.0.6943.141",
-            "133.0.6943.126", "132.0.6834.160", "132.0.6834.110",
-            "131.0.6778.264", "131.0.6778.205",
-        ]
-        chrome_ver   = random.choice(chrome_versions)
-        chrome_major = chrome_ver.split(".")[0]
+        # ── Fingerprint profile ───────────────────────────────────────────────
+        # Derive the UA from the version of the browser engine we ACTUALLY
+        # launched. Claiming a different version than the real engine produces
+        # UA / Client-Hints / feature-support mismatches, and those are exactly
+        # what server-side fingerprinting compares against.
+        chrome_ver = self.browser.version or "0.0.0.0"
+        chrome_major = chrome_ver.split(".")[0] if "." in chrome_ver else "0"
+        logger.info(f"Real browser engine version: {chrome_ver}")
 
         screen_profiles = [
             {"width": 1920, "height": 1080, "aw": 1920, "ah": 1040},
@@ -154,22 +160,95 @@ class PlaywrightStealthManager:
             geolocation={"longitude": geo["lon"], "latitude": geo["lat"]},
             permissions=["geolocation"],
             color_scheme="light",
+            # ── IMPORTANT ────────────────────────────────────────────────
+            # Do NOT put sec-fetch-* / sec-ch-ua* / Accept-Encoding here.
+            #
+            # new_context(extra_http_headers=...) is applied to EVERY request the
+            # context issues -- including <img>, CSS and JS chunks. Forcing
+            # `sec-fetch-dest: document`, `sec-fetch-mode: navigate` and
+            # `sec-fetch-user: ?1` onto an image or script request makes the
+            # server reject that subresource. The result is a page that renders
+            # its server-side HTML but never executes any JS: form inputs are
+            # present, buttons have no listeners, images stay blank, and SPA
+            # pages (accounts / YouTube / Maps) come up empty.
+            #
+            # These are transport metadata headers. The browser must emit them.
             extra_http_headers={
                 "Accept-Language": "en-US,en;q=0.9",
-                "Accept-Encoding": "gzip, deflate, br, zstd",
-                "sec-ch-ua": f'"Google Chrome";v="{chrome_major}", "Chromium";v="{chrome_major}", "Not_A Brand";v="24"',
-                "sec-ch-ua-mobile": sec_ch_ua_mobile,
-                "sec-ch-ua-platform": sec_ch_ua_platform,
-                "sec-fetch-dest": "document",
-                "sec-fetch-mode": "navigate",
-                "sec-fetch-site": "none",
-                "sec-fetch-user": "?1",
-                "Upgrade-Insecure-Requests": "1",
             }
         )
 
         self.is_mobile = is_mobile
         self.page = await self.context.new_page()
+
+        # ── Network diagnostics ────────────────────────────────────────────
+        # Record every failed / >=400 response. Without this a broken page load
+        # looks identical to a slow one and the flow just hangs silently.
+        self.failed_requests = []
+
+        # Ad / analytics / media / tracking endpoints fail constantly and say
+        # nothing about whether the flow works. Only surface failures of the
+        # resource types the flow actually depends on.
+        _IGNORED_HOST_PARTS = (
+            "doubleclick.net", "googleadservices.com", "googlevideo.com",
+            "google-analytics.com", "googletagmanager.com", "adservice.google",
+            "2mdn.net", "/pagead/",
+        )
+        _TRACKED_TYPES = ("document", "script", "stylesheet", "font", "xhr", "fetch")
+
+        def _shorten(url):
+            try:
+                parsed = urlparse(url)
+                tail = (parsed.path or "/")[:80]
+                return f"{parsed.netloc}{tail}"
+            except Exception:
+                return url[:100]
+
+        def _is_interesting(request):
+            try:
+                if request.resource_type not in _TRACKED_TYPES:
+                    return False
+                host = urlparse(request.url).netloc
+                full = request.url
+            except Exception:
+                return False
+            if any(h in host or h in full for h in _IGNORED_HOST_PARTS):
+                return False
+            # YouTube's player bundle and passive auth probes are not part of the
+            # signup flow; their failures are noise.
+            if "/s/player/" in full:
+                return False
+            return True
+
+        def _record(entry):
+            if entry not in self.failed_requests:
+                self.failed_requests.append(entry)
+
+        async def _on_request_failed(request):
+            if not _is_interesting(request):
+                return
+            reason = str(request.failure or "unknown")
+            # ERR_ABORTED is a cancelled navigation, not a fault.
+            if "ERR_ABORTED" in reason:
+                return
+            _record(f"FAILED {request.method} {_shorten(request.url)} ({reason})")
+
+        def _on_response(response):
+            if response.status < 400:
+                return
+            # 401 on a passive ServiceLogin probe is Google's normal answer.
+            if response.status == 401 and "passive=true" in response.url:
+                return
+            try:
+                req = response.request
+            except Exception:
+                return
+            if not _is_interesting(req):
+                return
+            _record(f"HTTP {response.status} {_shorten(response.url)}")
+
+        self.page.on("requestfailed", _on_request_failed)
+        self.page.on("response", _on_response)
 
         # ── Apply playwright-stealth ────────────────────────────────────────
         if stealth_async:
@@ -344,6 +423,19 @@ class PlaywrightStealthManager:
         logger.info(f"FP: Chrome/{chrome_ver} | {sp['width']}x{sp['height']} | {geo['tz']} | {hw}c/{mem}GB")
         return True
 
+
+    def network_failure_report(self, limit=20):
+        """Human-readable summary of every failed/non-2xx request so far."""
+        if not self.failed_requests:
+            return "Network: OK - no failed requests recorded."
+        header = f"Network: {len(self.failed_requests)} FAILED request(s)"
+        body = [f"  {item}" for item in self.failed_requests[:limit]]
+        if len(self.failed_requests) > limit:
+            body.append(f"  ... and {len(self.failed_requests) - limit} more")
+        return "\n".join([header] + body)
+
+    def clear_network_failures(self):
+        self.failed_requests = []
 
     async def close(self):
         try:
@@ -780,6 +872,61 @@ class PlaywrightStealthManager:
                             pass
                 except Exception as e:
                     logger.debug(f"Gender MD component strategy failed: {e}")
+
+            # Strategy E: trusted (Playwright) clicks on the Material combobox.
+            # Google renders gender as div[role="combobox"], NOT a <select>, and
+            # it only reacts to real pointer events -- a JS .click() is untrusted
+            # and is ignored, which leaves the page stuck on
+            # "Please select your gender" so Next silently does nothing.
+            if not gender_ok:
+                try:
+                    marked = await self.page.evaluate("""() => {
+                        const boxes = Array.from(
+                            document.querySelectorAll('[role="combobox"]')
+                        ).filter(e => e.offsetParent !== null);
+                        for (const b of boxes) {
+                            const own = (b.innerText || '').trim().toLowerCase();
+                            const parent = b.closest('div');
+                            const near = (parent ? parent.innerText : '').trim().toLowerCase();
+                            const aria = (b.getAttribute('aria-label') || '').toLowerCase();
+                            const hay = own + '||' + near + '||' + aria;
+                            if (hay.includes('gender') || hay.includes('ender')
+                                || hay.includes('الجنس')) {
+                                b.setAttribute('data-gf-gender', '1');
+                                return true;
+                            }
+                        }
+                        return false;
+                    }""")
+
+                    if marked:
+                        target = await self.page.query_selector('[data-gf-gender]')
+                        if target:
+                            await target.click()
+                            await self.page.wait_for_timeout(900)
+                            options = await self.page.query_selector_all("[role='option']")
+                            chosen = None
+                            for opt in options:
+                                if not await opt.is_visible():
+                                    continue
+                                label = (await opt.inner_text() or "").strip().lower()
+                                if label == gtext.lower():
+                                    chosen = opt
+                                    break
+                            if chosen is None:
+                                vis = [o for o in options if await o.is_visible()]
+                                chosen = vis[2] if len(vis) > 2 else (vis[0] if vis else None)
+                            if chosen is not None:
+                                picked = (await chosen.inner_text() or "").strip()
+                                await chosen.click()
+                                await self.page.wait_for_timeout(700)
+                                gender_ok = True
+                                logger.info(
+                                    f"Gender set via trusted combobox click: {picked}")
+                    else:
+                        logger.warning("No gender combobox found on the page")
+                except Exception as e:
+                    logger.debug(f"Gender combobox strategy failed: {e}")
 
             if not gender_ok:
                 logger.warning(f"Could not select gender '{gtext}' — continuing anyway")

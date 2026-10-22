@@ -880,6 +880,18 @@ async def handle_verification(page, is_mobile=False, use_sms_api=False, progress
         page_type = "phone"
 
     if page_type == "qr_code":
+        # A QR challenge means Google wants a physical phone to scan it
+        # ("Verify some info before creating your account ... preventing abuse
+        # from computer programs"). There is no automated way through it.
+        # The old escape strategies only burned minutes and left the browser in
+        # a half-finished state that was later mis-reported as a success.
+        if getattr(Config, 'ABORT_ON_QR', True):
+            logger.error("QR Code challenge detected -- aborting this run (ABORT_ON_QR).")
+            if progress and account_task:
+                progress.update(account_task,
+                                description="[bold red]QR challenge -- aborting[/]")
+            return False, "qr_blocked", False
+
         if progress and account_task:
             progress.update(account_task, description="[bold yellow]QR Code detected — trying escape...[/]")
         escaped, should_restart = await handle_qr_page(page, is_mobile)

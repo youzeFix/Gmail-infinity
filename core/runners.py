@@ -121,6 +121,44 @@ async def _try_click(page, selectors, is_mobile=False, timeout=5000):
     return False
 
 
+async def _wait_for_any(page, selectors, label, timeout_ms=12000):
+    """Wait for the first visible selector, logging a clear error if it never
+    appears. The flow used to use bare wait_for_timeout() calls, so a page whose
+    JS never booted was indistinguishable from a slow page."""
+    for sel in selectors:
+        try:
+            el = await page.wait_for_selector(sel, timeout=timeout_ms)
+            if el and await el.is_visible():
+                return True
+        except Exception:
+            continue
+    logger.error(f"[STEP-FAIL] {label}: none of {selectors} visible within {timeout_ms}ms")
+    return False
+
+
+async def _step_error(msg):
+    """Print a fatal step error without assuming core.ui was imported."""
+    try:
+        from core.ui import print_error
+        print_error(msg)
+    except Exception:
+        logger.error(msg)
+
+
+async def _dump_network(manager, label):
+    """Print every failed request captured by the stealth manager. This is how
+    you tell "resources were blocked" apart from "the page is just slow"."""
+    try:
+        report = manager.network_failure_report()
+    except Exception:
+        return
+    if "OK" not in report:
+        logger.error(f"[{label}] {report}")
+        await _step_error(f"Network failures during {label}:\n{report}")
+    else:
+        logger.info(f"[{label}] {report}")
+
+
 async def _wait_for_page_change(page, old_url, timeout_s=10):
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout_s
@@ -319,6 +357,8 @@ async def async_playwright_flow(i, num_accounts, username, first_name, last_name
         if not use_sms_api:
             _update_progress(progress, account_task, completed=10, description="Building Google trust session...")
             await _google_prewarm(page)
+            await _dump_network(manager, "google prewarm")
+            manager.clear_network_failures()
         else:
             _update_progress(progress, account_task, completed=10, description="Premium Mode: Direct to Registration...")
 
@@ -390,6 +430,7 @@ async def async_playwright_flow(i, num_accounts, username, first_name, last_name
                 el = await page.wait_for_selector('input[name="firstName"]', timeout=10000)
                 if el:
                     navigated = True
+                    await _dump_network(manager, f"signup page #{url_idx+1}")
                     break
             except Exception:
                 logger.debug(f"Signup URL #{url_idx+1} failed, trying next...")
@@ -471,6 +512,20 @@ async def async_playwright_flow(i, num_accounts, username, first_name, last_name
         ])
         await page.wait_for_timeout(3000)
 
+        # Verify we actually advanced to the birthday step. Without this the flow
+        # silently walks off into later steps and hangs with no explanation.
+        _update_progress(progress, account_task, description="Waiting for birthday step...")
+        reached_birthday = await _wait_for_any(
+            page,
+            ['input[name="day"]', 'select#month', 'select[name="month"]',
+             'input[name="year"]', 'input[aria-label*="Month" i]'],
+            "Step 2->3 (name -> birthday)",
+            timeout_ms=10000,
+        )
+        if not reached_birthday:
+            await _dump_network(manager, "after name step")
+            await _step_error("Stuck after the NAME step - the Next click did nothing.")
+
         # ── Step 3: Birthday & Gender ─────────────────────────────────────
         _update_progress(progress, account_task, completed=50, description="Entering birthday & gender...")
         await manager.fill_birthday_gender(month, day, year, gender)
@@ -509,6 +564,20 @@ async def async_playwright_flow(i, num_accounts, username, first_name, last_name
         # ── Step 4: Choose username ───────────────────────────────────────
         _update_progress(progress, account_task, completed=60, description="Choosing Gmail username...")
         await page.wait_for_timeout(2500)
+
+        # Verify we advanced past birthday/gender before hunting for the
+        # username field (it may still need the "Create your own" radio).
+        reached_username = await _wait_for_any(
+            page,
+            ['input[name="Username"]', 'input[name="username"]',
+             'input[type="radio"]', 'input[aria-label*="Gmail address" i]',
+             'text=Create your own'],
+            "Step 3->4 (birthday -> username)",
+            timeout_ms=8000,
+        )
+        if not reached_username:
+            await _dump_network(manager, "after birthday step")
+            await _step_error("Stuck after the BIRTHDAY step - the Next click did nothing.")
 
         USERNAME_SELECTORS = [
             'input[name="Username"]', 'input[name="username"]',
@@ -675,6 +744,20 @@ async def async_playwright_flow(i, num_accounts, username, first_name, last_name
             progress=progress,
             account_task=account_task,
         )
+
+        # ── FATAL: QR challenge ────────────────────────────────────────
+        # Bail out immediately. Do NOT fall through to the "escape and restart"
+        # branch below -- that is what left the browser parked on the name form
+        # while the flow carried on and later reported a false success.
+        if not success and "qr" in str(method).lower():
+            logger.error("QR challenge detected -- aborting this account, no retry.")
+            _update_progress(progress, account_task, completed=100,
+                             description="[bold red]QR challenge - aborted[/]")
+            await _step_error(
+                "Google showed a QR challenge, which can only be completed by "
+                "scanning with a real phone. Aborting without retry.")
+            await _dump_network(manager, "QR challenge")
+            return False, CreationError.QR_BLOCKED
 
         if should_restart:
             # Escaped verification — need to restart the entire signup flow
@@ -854,51 +937,59 @@ async def async_playwright_flow(i, num_accounts, username, first_name, last_name
         _update_progress(progress, account_task, completed=95, description="Verifying account creation...")
 
         account_verified = False
+        verify_detail = "no evidence"
         try:
             current_url = page.url.lower()
-            verified_urls = [
-                "myaccount.google.com", "mail.google.com",
-                "accounts.google.com/signin/continue",
-                "youtube.com", "workspace.google.com",
-                "gds.google.com",
-            ]
-            if any(v in current_url for v in verified_urls):
+
+            # (1) Cheap check: did we land on a strong post-signup destination?
+            #     youtube.com / workspace.google.com are deliberately EXCLUDED --
+            #     they also occur as INTERMEDIATE redirect targets, so they are
+            #     not evidence that an account exists.
+            strong_urls = ["mail.google.com", "myaccount.google.com",
+                           "accounts.google.com/signin/continue"]
+            still_on_signup = any(m in current_url for m in (
+                "/signup/", "createaccount", "webcreateaccount",
+                "/lifecycle/steps/signup", "/signin"))
+            if any(v in current_url for v in strong_urls) and not still_on_signup:
                 account_verified = True
-                logger.info(f"Account verified via URL: {current_url}")
+                verify_detail = f"strong destination URL ({current_url[:60]})"
 
+            # (2) Authoritative check: does myaccount.google.com actually serve a
+            #     signed-in account, or bounce us to the sign-in screen?
+            #
+            #     The previous code also accepted loose keywords like "inbox",
+            #     "primary", "promotions", "compose" -- but those strings are
+            #     baked into the SIGNUP page's own markup and JS bundles, so it
+            #     reported SUCCESS while the browser was still sitting on the
+            #     name form. Never infer success from page text again.
             if not account_verified:
-                content = await page.content()
-                content_lower = content.lower()
-                verified_signals = [
-                    "welcome to google", "مرحبًا بك في google",
-                    "your new account", "حسابك الجديد",
-                    "your google account is ready", "حسابك في google جاهز",
-                    "inbox", "primary", "promotions",
-                    "search mail", "compose",
-                ]
-                if any(s in content_lower for s in verified_signals):
+                await page.goto("https://myaccount.google.com/",
+                                timeout=20000, wait_until="domcontentloaded")
+                await page.wait_for_timeout(4000)
+                my_url = page.url.lower()
+                my_text = (await page.evaluate(
+                    "() => document.body ? document.body.innerText : ''")).lower()
+                bounced_to_signin = (
+                    "accounts.google.com/signin" in my_url
+                    or "servicelogin" in my_url
+                    or "sign in" in my_text[:500]
+                    or "choose an account" in my_text[:500]
+                    or "use your google account" in my_text[:500]
+                )
+                if "myaccount.google.com" in my_url and not bounced_to_signin:
                     account_verified = True
-                    logger.info("Account verified via page content signals")
-
-            if not account_verified:
-                try:
-                    await page.goto("https://myaccount.google.com/", timeout=15000, wait_until="domcontentloaded")
-                    await page.wait_for_timeout(3000)
-                    my_url = page.url.lower()
-                    my_content = await page.content()
-                    if "myaccount.google.com" in my_url and "sign in" not in my_content.lower():
-                        account_verified = True
-                        logger.info("Account verified via myaccount.google.com navigation")
-                except Exception:
-                    pass
-
+                    verify_detail = "authenticated session on myaccount.google.com"
+                else:
+                    verify_detail = f"not signed in (bounced to {my_url[:70]})"
         except Exception as verify_err:
-            logger.debug(f"Verification check error (non-fatal): {verify_err}")
+            verify_detail = f"check error: {verify_err}"
+            logger.debug(f"Verification check error: {verify_err}")
 
         if not account_verified:
-            logger.warning("Could not verify account creation — account may not have been created")
+            logger.warning(f"Account creation NOT confirmed: {verify_detail}")
             _update_progress(progress, account_task, completed=100,
-                            description="[bold yellow]Unverified — account may not exist[/]")
+                             description="[bold red]NOT confirmed - account not created[/]")
+            await _dump_network(manager, "account creation check")
             return False, CreationError.UNKNOWN
 
         # ── Done ──────────────────────────────────────────────────────────
@@ -984,5 +1075,7 @@ def run_playwright_flow(i, num_accounts, username, first_name, last_name, passwo
             retry_engine.record_attempt(flow_mode, True)
         else:
             retry_engine.record_attempt(flow_mode, False, error_or_method)
-        return success
-    return result
+        # Return the error type as well: the caller needs it to tell a fatal
+        # QR challenge apart from an ordinary, retryable failure.
+        return success, error_or_method
+    return bool(result), ("success" if result else CreationError.UNKNOWN)
