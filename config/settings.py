@@ -38,6 +38,28 @@ class Config:
     GETSMS_API_KEY = os.getenv("GETSMS_API_KEY", "")
     GETSMS_COUNTRY = os.getenv("GETSMS_COUNTRY", "us")
 
+    # ═══════════════════════════════════════════════════════════════════════
+    #                  HERO-SMS (SMS-Activate protocol clone)
+    #  HeroSMS speaks the SMS-Activate handler_api.php protocol, so it only
+    #  needs a base URL, a key and a service code. "mb" is Yahoo.
+    # ═══════════════════════════════════════════════════════════════════════
+    HERO_SMS_API_KEY = os.getenv("HERO_SMS_API_KEY", "")
+    HERO_SMS_BASE_URL = os.getenv("HERO_SMS_BASE_URL", "https://hero-sms.com/stubs/handler_api.php")
+    HERO_SMS_SERVICE = os.getenv("HERO_SMS_SERVICE", "mb")   # mb = Yahoo
+    # Country id (HeroSMS). Empty = pick the cheapest country with stock.
+    HERO_SMS_COUNTRY = os.getenv("HERO_SMS_COUNTRY", "")
+    # Optional: preferred operator list and a price ceiling per activation.
+    HERO_SMS_OPERATOR = os.getenv("HERO_SMS_OPERATOR", "")
+    HERO_SMS_MAX_PRICE = float(os.getenv("HERO_SMS_MAX_PRICE", "0") or 0) or None
+
+    # ═══════════════════════════════════════════════════════════════════════
+    #                  YAHOO SPECIFIC
+    # ═══════════════════════════════════════════════════════════════════════
+    YAHOO_DOMAIN = os.getenv("YAHOO_DOMAIN", "yahoo.com")
+    YAHOO_PREWARM = os.getenv("YAHOO_PREWARM", "True").lower() == "true"
+    YAHOO_IMAP_HOST = os.getenv("YAHOO_IMAP_HOST", "imap.mail.yahoo.com")
+    YAHOO_IMAP_PORT = int(os.getenv("YAHOO_IMAP_PORT", "993"))
+
     # ═══════════════════════════════════════════════════════════════
     #                  CAPTCHA SERVICES
     # ═══════════════════════════════════════════════════════════════
@@ -52,6 +74,12 @@ class Config:
     WARMUP_MIN_DURATION = int(os.getenv("WARMUP_MIN_DURATION", "300"))
     FORCE_RECOVERY_EMAIL = os.getenv("FORCE_RECOVERY_EMAIL", "True").lower() == "true"
     QR_MAX_RETRIES = int(os.getenv("QR_MAX_RETRIES", "3"))
+
+    # When Google shows a QR challenge it requires scanning with a real phone.
+    # There is no automated way through it, so abort the account immediately
+    # instead of burning minutes on escape strategies. Set to "False" only if
+    # you deliberately want the (usually futile) escape attempts.
+    ABORT_ON_QR = os.getenv("ABORT_ON_QR", "True").lower() == "true"
 
     # ═══════════════════════════════════════════════════════════════
     #                  IDENTITY ROTATION
@@ -159,12 +187,18 @@ class Config:
 
         sms_keys = [
             cls.FIVESIM_API_KEY, cls.SMS_ACTIVATE_API_KEY,
-            cls.ONLINESIM_API_KEY, cls.GETSMS_API_KEY,
+            cls.ONLINESIM_API_KEY, cls.GETSMS_API_KEY, cls.HERO_SMS_API_KEY,
         ]
         if not any(sms_keys):
             warnings.append(
                 "ℹ️  No SMS API key configured — Ghost Mode (free bypass) only. "
                 "Add a key to .env for Premium Mode."
+            )
+
+        if cls.HERO_SMS_API_KEY and not cls.HERO_SMS_BASE_URL:
+            warnings.append(
+                "⚠️  HERO_SMS_API_KEY is set but HERO_SMS_BASE_URL is empty — "
+                "the HeroSMS client will not be able to reach the API."
             )
 
         for w in warnings:

@@ -11,13 +11,36 @@ logger = logging.getLogger('gmail_creator_health')
 
 
 class AccountHealthChecker:
+    """
+    Verifies that a created account is still usable by logging in over IMAP.
+
+    The host defaults to Gmail but is read from the config, so the same
+    checker works for Yahoo (imap.mail.yahoo.com) without a code change.
+    """
+
     IMAP_HOST = "imap.gmail.com"
     IMAP_PORT = 993
+
+    @classmethod
+    def _host(cls):
+        try:
+            from config.settings import Config
+            return getattr(Config, "YAHOO_IMAP_HOST", None) or cls.IMAP_HOST
+        except Exception:
+            return cls.IMAP_HOST
+
+    @classmethod
+    def _port(cls):
+        try:
+            from config.settings import Config
+            return int(getattr(Config, "YAHOO_IMAP_PORT", 993) or 993)
+        except Exception:
+            return cls.IMAP_PORT
 
     @staticmethod
     def check_single(email, password):
         """
-        Check if a Gmail account is accessible via IMAP.
+        Check if an account is accessible via IMAP.
         Returns: dict with status, message, checked_at
         """
         result = {
@@ -29,8 +52,8 @@ class AccountHealthChecker:
 
         try:
             mail = imaplib.IMAP4_SSL(
-                AccountHealthChecker.IMAP_HOST,
-                AccountHealthChecker.IMAP_PORT,
+                AccountHealthChecker._host(),
+                AccountHealthChecker._port(),
                 timeout=15,
             )
             mail.login(email, password)
@@ -48,13 +71,13 @@ class AccountHealthChecker:
                 result["message"] = "Account requires web login — may be locked"
             elif "suspended" in err or "disabled" in err:
                 result["status"] = "suspended"
-                result["message"] = "Account suspended by Google"
+                result["message"] = "Account suspended by the provider"
             else:
                 result["status"] = "error"
                 result["message"] = str(e)
         except ConnectionError:
             result["status"] = "network_error"
-            result["message"] = "Cannot connect to Gmail IMAP server"
+            result["message"] = "Cannot connect to the IMAP server"
         except Exception as e:
             result["status"] = "error"
             result["message"] = str(e)

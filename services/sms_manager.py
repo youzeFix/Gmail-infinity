@@ -29,6 +29,7 @@ async def get_phone_from_any_service():
     """
     services = [
         ("5sim",         Config.FIVESIM_API_KEY,       _get_5sim_phone),
+        ("hero",         Config.HERO_SMS_API_KEY,       _get_hero_phone),
         ("sms_activate", Config.SMS_ACTIVATE_API_KEY,   _get_sms_activate_phone),
         ("onlinesim",    Config.ONLINESIM_API_KEY,      _get_onlinesim_phone),
         ("getsms",       Config.GETSMS_API_KEY,         _get_getsms_phone),
@@ -58,6 +59,7 @@ async def get_code_from_service(service_name: str, order_id: str, wait_time: int
     """
     poll_fn = {
         '5sim':         _poll_5sim_code,
+        'hero':         _poll_hero_code,
         'sms_activate': _poll_sms_activate_code,
         'onlinesim':    _poll_onlinesim_code,
         'getsms':       _poll_getsms_code,
@@ -75,6 +77,7 @@ async def cancel_order(service_name: str, order_id: str):
     try:
         cancel_fn = {
             '5sim':         _cancel_5sim_order,
+            'hero':         _cancel_hero_order,
             'sms_activate': _cancel_sms_activate_order,
             'onlinesim':    _cancel_onlinesim_order,
             'getsms':       _cancel_getsms_order,
@@ -92,6 +95,7 @@ async def finish_order(service_name: str, order_id: str):
     try:
         finish_fn = {
             '5sim':         _finish_5sim_order,
+            'hero':         _finish_hero_order,
             'sms_activate': _finish_sms_activate_order,
             'onlinesim':    None,
             'getsms':       _finish_getsms_order,
@@ -109,6 +113,7 @@ async def check_balance(service_name: str = None):
     results = {}
     services = {
         '5sim': (Config.FIVESIM_API_KEY, _get_5sim_balance),
+        'hero': (Config.HERO_SMS_API_KEY, _get_hero_balance),
         'sms_activate': (Config.SMS_ACTIVATE_API_KEY, _get_sms_activate_balance),
     }
 
@@ -138,6 +143,53 @@ def format_phone_for_google(phone: str) -> str:
     if len(phone) > 10 and not phone.startswith('+'):
         return '+' + phone
     return phone
+
+
+def format_phone(phone: str) -> str:
+    """Provider-agnostic phone formatting (digits only, no '+')."""
+    return re.sub(r'\D', '', phone or '')
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# HeroSMS implementation
+#
+# HeroSMS implements the SMS-Activate handler_api.php protocol, so the whole
+# lifecycle (balance -> rent -> poll -> complete/cancel) is delegated to
+# services/hero_sms.py, which also knows how to pick the cheapest country
+# and how to split a rented number into (country, local part).
+# ══════════════════════════════════════════════════════════════════════════════
+
+async def _get_hero_balance():
+    from services import hero_sms
+    return await hero_sms.get_balance()
+
+
+async def _get_hero_phone():
+    from services import hero_sms
+    rental = await hero_sms.get_number(
+        service=getattr(Config, 'HERO_SMS_SERVICE', 'mb'),
+        operator=getattr(Config, 'HERO_SMS_OPERATOR', None) or None,
+        max_price=getattr(Config, 'HERO_SMS_MAX_PRICE', None),
+    )
+    if rental:
+        return {"phone": rental["phone"], "id": rental["id"]}
+    return None
+
+
+async def _poll_hero_code(order_id: str, wait_time: int):
+    from services import hero_sms
+    return await hero_sms.wait_for_code(order_id, wait_time=wait_time,
+                                        interval=POLL_INTERVAL)
+
+
+async def _cancel_hero_order(order_id: str):
+    from services import hero_sms
+    await hero_sms.cancel(order_id)
+
+
+async def _finish_hero_order(order_id: str):
+    from services import hero_sms
+    await hero_sms.complete(order_id)
 
 
 # ══════════════════════════════════════════════════════════════════════════════

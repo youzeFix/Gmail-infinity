@@ -47,7 +47,7 @@ def clear_screen():
     os.system('cls' if os.name == 'nt' else 'clear')
 
 
-def show_banner():
+def show_banner(provider="gmail"):
     clear_screen()
     status = _get_system_status()
     c = THEME["primary"]
@@ -55,6 +55,42 @@ def show_banner():
     g = THEME["success"]
     w = THEME["warning"]
     d = "dim"
+
+    if provider == "yahoo":
+        banner = f"""
+[{c}]    ::::::::  :::    :::     :::     :::::::::   ::::::::  :::       :::
+   :+:    :+: :+:    :+:   :+: :+:   :+:    :+: :+:    :+: :+:       :+:
+   +:+        :+:    :+:  :+:   :+:  +:+    +:+-+-+-+-+:+       +:+
+   +#++:++#++ +#++:++#++ +#++:++#++: +#+    +:+ +#+    +:+ +#+  :+:  +#+
+          +#+ +#+    +#+ +#+     +#+ +#+    +#+ +#+    +#+ +#+ +#+#+ +#+
+   #+#    #+# #+#    #+# #+#     #+# #+#    #+# #+#    #+#  #+#+# #+#+#
+    ########  ###    ### ###     ### #########   ########    ###   ###[/]
+
+[{m}]     ::::::::  :::::::::: ::::    ::: :::::::::: :::::::: ::::::::::: ::::::::
+     :+:    :+: :+:        :+:+:   :+: :+:       :+:    :+:    :+:    :+:    :+:
+     :+:        :+:        :+:+:+  :+: +:+       :+:           :+:    +:+
+     :#:        +#++:++#   +#+ +:+ +#+ +#++:++#  +#++:++#++    +#+    +#++:++#++
+     +#+   +#+# +#+        +#+  +#+#+# +#+              +#+    +#+           +#+
+     #+#    #+# #+#        +#+   #+#+# #+#       +#+    +#+    +#+    #+#    #+#+
+      ########  ########## ###    #### ########## ########  ########### ########[/]
+
+[{c}]  ============================================================================================[/]
+[{c}]  ||[/]  [{g}]SYSTEM[/] [bold {g}]ONLINE[/]  [{d}]|[/]  [{d}]PING[/] [{c}]{status['latency']}[/]  [{d}]|[/]  [{d}]MEM[/] [{m}]{status['memory']}[/]  [{d}]|[/]  [{d}]TIME[/] [{c}]{status['time']}[/]  [{d}]|[/]  [{w}]v{THEME['version']}[/]  [{c}]||[/]
+[{c}]  ============================================================================================[/]
+
+    [{g}]>>>[/] [bold bright_white]PHANTOM CORE[/] [{m}]|[/] [bold {c}]YAHOO GENESIS ENGINE[/] [{m}]|[/] [{d}]STEALTH - AUTONOMOUS[/]
+
+[{c}]  --------------------------------------------------------------------------------------------[/]
+    [{g}]#[/] [bold]DOM_PROBE[/]         [{g}]#[/] [bold]HERO_SMS[/]          [{g}]#[/] [bold]PROXY_ROTATE[/]       [{g}]#[/] [bold]STATE_MACHINE[/]
+      [{d}].NET VARIANTS[/]       [{d}].MB SERVICE[/]       [{d}]Auto Switch[/]         [{d}].Adaptive Flow[/]
+
+    [{m}]#[/] [bold]FINGERPRINT[/]        [{m}]#[/] [bold]SESSION_WARM[/]       [{m}]#[/] [bold]GHOST_TYPER[/]        [{m}]#[/] [bold]RETRY_ENGINE[/]
+      [{d}]Poltergeist v2[/]         [{d}]Trust Build[/]           [{d}]Human Sim[/]            [{d}]Smart Rotate[/]
+[{c}]  ============================================================================================[/]
+    [{d}]Provider[/] [bold bright_white]Yahoo[/] [{d}]|[/] [{m}]HeroSMS[/] [{d}]|[/] [{d}]All Rights Reserved[/]
+"""
+        console.print(banner)
+        return
 
     banner = f"""
 [{c}]    ::::::::  :::    :::     :::     :::::::::   ::::::::  :::       :::
@@ -92,12 +128,43 @@ def show_banner():
     console.print(banner)
 
 
-def show_menu(engine_name="PLAYWRIGHT"):
+def show_menu(engine_name="PLAYWRIGHT", provider="gmail"):
     c = THEME["primary"]
     m = THEME["secondary"]
     g = THEME["success"]
     w = THEME["warning"]
     e = THEME["error"]
+
+    if provider == "yahoo":
+        menu = f"""
+[{c}]  ============================================================================================[/]
+[{c}]  ||[/]  [bold bright_white]COMMAND CENTER[/]  [{m}]//[/]  [bold {c}]SELECT OPERATION[/]  [{m}]//[/]  [{w}]{engine_name} ENGINE[/]                        [{c}]||[/]
+[{c}]  ============================================================================================[/]
+
+    [{m}][ CREATION ][/]
+
+      [bold bright_white]1[/] [{m}]>>[/]  [{m}]SINGLE_CREATE[/]        [dim]One Yahoo account - HeroSMS verification[/]
+
+      [bold bright_white]2[/] [{m}]>>[/]  [{m}]BATCH_CREATE[/]         [dim]N accounts with rotating proxies[/]
+
+      [bold bright_white]3[/] [{m}]>>[/]  [{m}]RESUME_SESSION[/]       [dim]Continue an interrupted batch[/]
+
+    [{c}][ UTILITIES ][/]
+
+      [bright_white]4[/] [{c}]>>[/]  [{c}]DASHBOARD[/]             [dim]Statistics & Analytics Panel[/]
+      [bright_white]5[/] [{c}]>>[/]  [{c}]CONFIGURATION[/]         [dim]Settings & API Keys[/]
+      [bright_white]6[/] [{c}]>>[/]  [{c}]SAVED_ACCOUNTS[/]        [dim]View & Export Accounts[/]
+      [bright_white]7[/] [{c}]>>[/]  [{c}]NETWORK_TEST[/]          [dim]Proxy Connectivity Check[/]
+      [bright_white]8[/] [{c}]>>[/]  [{c}]HERO_SMS_STATUS[/]       [dim]Balance & per-country pricing[/]
+      [bright_white]9[/] [{c}]>>[/]  [{c}]HEALTH_CHECK[/]         [dim]Verify accounts via IMAP[/]
+      [bright_white]10[/] [{c}]>>[/] [{c}]TELEGRAM_TEST[/]        [dim]Test Telegram Bot Notification[/]
+
+      [{e}]0[/]  [{e}]>>[/]  [{e}]TERMINATE[/]             [dim]Shutdown Application[/]
+
+[{c}]  ============================================================================================[/]
+"""
+        console.print(menu)
+        return
 
     menu = f"""
 [{c}]  ============================================================================================[/]
@@ -138,10 +205,12 @@ def show_menu(engine_name="PLAYWRIGHT"):
     console.print(menu)
 
 
-def get_menu_choice():
+def get_menu_choice(choices=None):
+    if not choices:
+        choices = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"]
     return Prompt.ask(
         f"\n[{THEME['primary']}]Select operation[/]",
-        choices=["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"],
+        choices=list(choices),
         default="1",
     )
 
@@ -236,6 +305,7 @@ def _show_services_status():
     table.add_column("Status", style=THEME["success"])
 
     table.add_row("5sim SMS", f"[{THEME['success']}]Active[/]" if Config.FIVESIM_API_KEY else f"[{THEME['error']}]Not Set[/]")
+    table.add_row("HeroSMS", f"[{THEME['success']}]Active[/]" if getattr(Config, 'HERO_SMS_API_KEY', '') else f"[{THEME['error']}]Not Set[/]")
     table.add_row("SMS-Activate", f"[{THEME['success']}]Active[/]" if Config.SMS_ACTIVATE_API_KEY else f"[{THEME['error']}]Not Set[/]")
     table.add_row("OnlineSIM", f"[{THEME['success']}]Active[/]" if Config.ONLINESIM_API_KEY else f"[{THEME['error']}]Not Set[/]")
     table.add_row("GetSMS", f"[{THEME['success']}]Active[/]" if Config.GETSMS_API_KEY else f"[{THEME['error']}]Not Set[/]")
@@ -269,6 +339,18 @@ def show_settings():
                    f"[{THEME['muted']}]OFF[/]")
     table.add_row("MAC Rotation", "Enabled" if Config.ENABLE_MAC_ROTATION else "Disabled",
                    f"[{THEME['success']}]OK[/]" if Config.ENABLE_MAC_ROTATION else f"[{THEME['muted']}]OFF[/]")
+
+    # Yahoo / HeroSMS block - only relevant for the Yahoo entry point.
+    hero_key = getattr(Config, 'HERO_SMS_API_KEY', '')
+    if hero_key:
+        table.add_row("HeroSMS API Key", "****", f"[{THEME['success']}]OK[/]")
+        table.add_row("HeroSMS Service", getattr(Config, 'HERO_SMS_SERVICE', 'mb'),
+                       f"[{THEME['success']}]OK[/]")
+        country = getattr(Config, 'HERO_SMS_COUNTRY', '')
+        table.add_row("HeroSMS Country", country if country else "auto (cheapest)",
+                       f"[{THEME['success']}]OK[/]")
+    table.add_row("Yahoo Domain", getattr(Config, 'YAHOO_DOMAIN', 'yahoo.com'),
+                   f"[{THEME['success']}]OK[/]")
 
     console.print(table)
     console.print(f"\n[{THEME['warning']}]Edit .env file to change settings[/]")
