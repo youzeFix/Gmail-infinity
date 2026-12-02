@@ -535,8 +535,109 @@ Displays a closing summary.
 
 ---
 
-## ⚠️ Legal Disclaimer
+## 🔽 QR → SMS Downgrade (google-qr-sms-helper integration)
 
+Google sometimes forces desktop users through a cross-device **QR verification**
+(GMS Constellation) that can only be completed by scanning with a real phone.
+This project now embeds a full Python port of the
+[`google-qr-sms-helper`](https://github.com/havenicec/google-qr-sms-helper)
+Chrome extension — `core/qr_downgrade.py` — and runs it automatically inside
+the Playwright creation flow whenever a QR challenge appears.
+
+### How it works
+
+```text
+QR challenge page detected
+  └─> 1. Decode the QR (in-page BarcodeDetector → Python zxing-cpp fallback
+         → g.co/verify short-link → devicephoneverification/begin regex)
+  └─> 2. GET the begin URL, extract page tokens (SNlM0e=at, Qzxixc=dsh, TL)
+  └─> 3. POST MypxBd  (start device-phone verification consent)
+  └─> 4. GET  consent page → extract request UUID
+  └─> 5. POST YDtwf [null, uuid, dsh, 7, null, tl, false]
+         → returns [3,null,4] = non-Android SMS fallback state locked
+  └─> 6. Redirect to uplevelingstep/selection?...&idv_xdevice=1
+         with a full iPad-Mini environment (UA, navigator, Client-Hints)
+  └─> 7. Select "Text message" radio → phone page
+  └─> 8. Existing SMS API flow (core/phone_bypass) fills the rented number
+         and the 6-digit code → verification complete
+```
+
+### Configuration (`.env`)
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `QR_DOWNGRADE_TO_SMS` | `True` | Attempt the automatic QR→SMS downgrade on QR challenges |
+| `QR_DOWNGRADE_UA` | iPad Mini | UA kept on all `accounts.google.com` requests (desktop UAs make Google ignore `idv_xdevice=1`) |
+| `QR_DOWNGRADE_DEVICE_UA` | iPhone | UA used for the background `devicephoneverification/*` RPCs |
+| `ABORT_ON_QR` | `True` | Legacy fallback — still aborts if the downgrade fails |
+
+> An SMS API key (`FIVESIM_API_KEY` / `SMS_ACTIVATE_API_KEY` / `HERO_SMS_API_KEY`
+> / …) is required to complete the phone-number + 6-digit-code step after the
+> downgrade. Without one the flow stops on the SMS selection page.
+
+### Offline verification
+
+```bash
+python tests/test_qr_downgrade.py all
+```
+
+Runs the real module with real Playwright Chromium against a mock of Google's
+QR-challenge backend (QR page, batchexecute RPCs, consent page, selection /
+phone / code pages) with the SMS provider stubbed:
+
+```text
+  qrimg      -> PASS   # QR exists only as an image (decoder path)
+  textqr     -> PASS   # begin URL also in raw HTML (regex path)
+  handler    -> PASS   # full handle_verification() integration
+```
+
+---
+
+## 📱 半自动注册工作流（GMS 原生认证 · 实测跑通）
+
+注册流的设备验证（Google 硬性要求真实 Android 设备）通过 **GMS 原生认证** 完成：
+脚本自动渲染 intent 二维码 → **Android 手机扫一次码**（无短信）→ 脚本自动完成
+恢复步骤跳过 → 条款 I agree → myaccount 确认 → 账号保存。
+
+```bash
+# 窗口 1: 住宅代理链式中继（出口显示美国住宅 IP 即就绪）
+python proxy_chain.py
+
+# 窗口 2: 半自动注册流（唯一手动步骤 = 手机扫一次码）
+python semi_auto_test.py --proxy 127.0.0.1:8888 --manual-scan
+```
+
+### 前置条件
+
+| 组件 | 说明 |
+|------|------|
+| Clash（外部控制器 9097） | 为 ipwo 网关提供境外跳板（ipwo 拒绝中国大陆来源 IP） |
+| ipwo 住宅代理 | `config/proxies.txt`（`time_10` 会话 10 分钟有效，**用前现生成**） |
+| Android 手机 + GMS | 扫码设备（Play Services 完成设备认证） |
+| 手机与 PC 同一局域网 | GMS 跳转服务器 `http://<LAN-IP>:8899/gms` |
+
+### 其他工具
+
+| 文件 | 用途 |
+|------|------|
+| `clash_switch.py` / `clash_best.py` | Clash 节点测速与切换（外部控制器） |
+| `fetch_ipwo_api.py` / `find_ipwo_node.py` | ipwo API 提取代理测试 / 可用节点遍历 |
+| `test_full_chain.py` | 住宅代理链路端到端验证 |
+| `check_exit.py` | 当前出口 IP 查询 |
+| `cloudshell_test.py` | 已登录账号的 Cloud Shell 场景降级实测（已验证 ✅） |
+| `check_account3.py` | 账号存在性登录验证 |
+| `tests/test_qr_downgrade.py` | 降级协议离线端到端测试 |
+
+### 已验证结论
+
+- ✅ QR 降级协议（`[3,null,4]` 注入）在**登录验证场景**有效（Cloud Shell 入口实测）
+- ❌ 注册流 crossflow QR 不消费该回退状态（Google 设计，需真机完成）
+- ✅ 注册流设备验证的唯一自动化路径 = **GMS 原生认证扫码**
+- ⚠️ `time_10` 凭据 10 分钟有效，注册前现生成；共享住宅池的出口 IP 可能已被 Google 标记
+
+---
+
+## ⚠️ Legal Disclaimer
 > **Important — Read before using**
 
 This project was created strictly for **security research** and **technical testing** purposes.

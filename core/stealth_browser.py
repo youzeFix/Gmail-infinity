@@ -150,7 +150,37 @@ class PlaywrightStealthManager:
             sec_ch_ua_mobile = "?0"
             sec_ch_ua_platform = '"Windows"'
 
-        self.context = await self.browser.new_context(
+        # ── 持久化画像: 有历史时复用固定指纹 + storage_state ──────────
+        import json as _json
+        import os as _os
+        state_file = getattr(Config, "BROWSER_STATE_FILE",
+                             "data/browser_state.json")
+        fp_file = _os.path.splitext(state_file)[0] + "_fp.json"
+        if _os.path.exists(fp_file):
+            try:
+                with open(fp_file, encoding="utf-8") as f:
+                    saved_fp = _json.load(f)
+                ua = saved_fp.get("ua", ua)
+                viewport = saved_fp.get("viewport", viewport)
+                geo = {"tz": saved_fp.get("tz", geo["tz"]),
+                       "lon": saved_fp.get("lon", geo["lon"]),
+                       "lat": saved_fp.get("lat", geo["lat"])}
+                logger.info(f"持久化画像: 复用已保存指纹 ({fp_file})")
+            except Exception:
+                pass
+        elif not is_mobile:
+            # 首次运行: 把选中的指纹存档（桌面模式才固定，移动模式保持轮换）
+            try:
+                _os.makedirs(_os.path.dirname(fp_file) or ".", exist_ok=True)
+                with open(fp_file, "w", encoding="utf-8") as f:
+                    _json.dump({"ua": ua, "viewport": viewport,
+                                "tz": geo["tz"], "lon": geo["lon"],
+                                "lat": geo["lat"]}, f, ensure_ascii=False)
+                logger.info(f"持久化画像: 指纹已存档 ({fp_file})")
+            except Exception:
+                pass
+
+        ctx_kwargs = dict(
             viewport=viewport,
             user_agent=ua,
             locale="en-US",
@@ -159,7 +189,13 @@ class PlaywrightStealthManager:
             is_mobile=is_mobile,
             geolocation={"longitude": geo["lon"], "latitude": geo["lat"]},
             permissions=["geolocation"],
-            color_scheme="light",
+            color_scheme="light",)
+        if _os.path.exists(state_file):
+            logger.info(f"持久化画像: 加载已有 Cookie ({state_file})")
+            ctx_kwargs["storage_state"] = state_file
+
+        self.context = await self.browser.new_context(
+            **ctx_kwargs,
             # ── IMPORTANT ────────────────────────────────────────────────
             # Do NOT put sec-fetch-* / sec-ch-ua* / Accept-Encoding here.
             #

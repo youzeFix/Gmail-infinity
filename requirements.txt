@@ -42,3 +42,8 @@ flask>=3.0.0
 SpeechRecognition>=3.10.0
 pydub>=0.25.1
 waitress>=3.0.0
+
+# ─── QR→SMS Downgrade (core/qr_downgrade.py, port of google-qr-sms-helper) ───
+zxing-cpp>=2.2.0    # Python QR decoder fallback for Chromium builds without BarcodeDetector
+pillow>=10.0.0      # image handling for the zxing fallback
+qrcode>=7.4.2       # used by tests/test_qr_downgrade.py to render mock QR pages

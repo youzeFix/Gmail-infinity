@@ -76,3 +76,9 @@ Thumbs.db
 .env
 .env.example
 
+# ─── Semi-auto runtime data (credentials & sessions — never commit) ───
+data/semi_auto_accounts.json
+data/browser_state.json
+data/browser_state_fp.json
+data/rpc_capture_*.json
+data/rpc_capture_live.json

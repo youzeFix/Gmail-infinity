@@ -82,6 +82,26 @@ class Config:
     ABORT_ON_QR = os.getenv("ABORT_ON_QR", "True").lower() == "true"
 
     # ═══════════════════════════════════════════════════════════════
+    #      QR DOWNGRADE → SMS  (port of google-qr-sms-helper)
+    # ═══════════════════════════════════════════════════════════════
+    # When a QR challenge appears, decode it, inject the [3,null,4]
+    # non-Android fallback state via the DevicePhoneVerificationUi RPCs and
+    # reopen the flow as a normal SMS verification with an iPad Mini UA.
+    # Requires an SMS API key (5sim / sms-activate / hero / ...) for the
+    # phone number + 6-digit code step.
+    QR_DOWNGRADE_TO_SMS = os.getenv("QR_DOWNGRADE_TO_SMS", "True").lower() == "true"
+    # The iPad Mini UA is mandatory on uplevelingstep/* (desktop UAs make
+    # Google ignore idv_xdevice=1 and bounce back to the QR page).
+    QR_DOWNGRADE_UA = os.getenv("QR_DOWNGRADE_UA",
+        "Mozilla/5.0 (iPad; CPU OS 16_6 like Mac OS X) AppleWebKit/605.1.15 "
+        "(KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1")
+    # The background devicephoneverification/* calls use the iPhone UA.
+    QR_DOWNGRADE_DEVICE_UA = os.getenv("QR_DOWNGRADE_DEVICE_UA",
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) "
+        "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 "
+        "Mobile/15E148 Safari/604.1")
+
+    # ═══════════════════════════════════════════════════════════════
     #                  IDENTITY ROTATION
     # ═══════════════════════════════════════════════════════════════
     ROTATE_USER_AGENT = os.getenv("ROTATE_USER_AGENT", "True").lower() == "true"
@@ -106,6 +126,9 @@ class Config:
     # ═══════════════════════════════════════════════════════════════
     ENGINE_MODE = os.getenv("ENGINE_MODE", "playwright")   # "appium", "playwright"
     HEADLESS_MODE = os.getenv("HEADLESS_MODE", "False").lower() == "true"
+
+    # ── 持久化浏览器画像（跨轮复用 Cookie 与指纹，降低 Google 风控） ──
+    BROWSER_STATE_FILE = os.getenv("BROWSER_STATE_FILE", "data/browser_state.json")
     BROWSER_TIMEOUT = int(os.getenv("BROWSER_TIMEOUT", "30"))
 
     # ═══════════════════════════════════════════════════════════════

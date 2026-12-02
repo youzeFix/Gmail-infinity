@@ -754,8 +754,9 @@ async def async_playwright_flow(i, num_accounts, username, first_name, last_name
             _update_progress(progress, account_task, completed=100,
                              description="[bold red]QR challenge - aborted[/]")
             await _step_error(
-                "Google showed a QR challenge, which can only be completed by "
-                "scanning with a real phone. Aborting without retry.")
+                "Google showed a QR challenge and the automatic QR->SMS "
+                "downgrade (google-qr-sms-helper port) did not get through. "
+                "Aborting without retry.")
             await _dump_network(manager, "QR challenge")
             return False, CreationError.QR_BLOCKED
 

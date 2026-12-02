@@ -183,17 +183,20 @@ def run_creation_flow(num_accounts, warmup_minutes=10, flow_mode='standard', use
                 if success:
                     break
 
-                # A QR challenge needs a real phone. Retrying with another
-                # proxy just repeats it, so stop the whole batch instead.
+                # A QR challenge was downgraded to SMS if possible
+                # (core/qr_downgrade.py); a remaining qr_blocked means the
+                # downgrade was rejected by Google, so retrying the same
+                # IP/proxy just repeats it — stop the whole batch instead.
                 if err == "qr_blocked":
                     fatal_qr = True
                     break
 
             if fatal_qr:
                 print_error(
-                    "Google presented a QR challenge, which can only be completed by "
-                    "scanning with a physical phone. Stopping the batch - no further "
-                    "attempts will be made."
+                    "Google presented a QR challenge that could not be downgraded "
+                    "to SMS verification (QR->SMS downgrade failed or was rejected). "
+                    "Stopping the batch - no further attempts will be made. "
+                    "Try a different proxy/IP or check your SMS provider balance."
                 )
                 failures += 1
                 break

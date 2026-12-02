@@ -873,13 +873,44 @@ async def handle_verification(page, is_mobile=False, use_sms_api=False, progress
     if page_type == "success":
         return True, "no_verification", False
 
-    # URL-based detection for specific challenge types
-    if "devicephonever" in page_url or "phonechallenge" in page_url:
-        page_type = "phone"
-    if "signinoptions" in page_url or "challenge" in page_url:
-        page_type = "phone"
+    # URL-based detection for specific challenge types.
+    # NOTE: the QR challenge URL (/v3/signin/challenge/iap/qrcode) also
+    # contains "challenge" — never let this override clobber a QR verdict.
+    if page_type != "qr_code":
+        if "devicephonever" in page_url or "phonechallenge" in page_url:
+            page_type = "phone"
+        if "signinoptions" in page_url or "challenge" in page_url:
+            page_type = "phone"
 
     if page_type == "qr_code":
+        # NEW: port of google-qr-sms-helper — decode the QR, inject the
+        # [3,null,4] non-Android fallback state via the
+        # DevicePhoneVerificationUi RPCs, then reopen the flow as a regular
+        # SMS verification (uplevelingstep/selection + idv_xdevice=1) under
+        # an iPad Mini User-Agent. Needs an SMS API key to complete the
+        # phone-number + 6-digit-code step.
+        if getattr(Config, 'QR_DOWNGRADE_TO_SMS', True):
+            sms_api_available = use_sms_api and bool(
+                Config.FIVESIM_API_KEY or Config.SMS_ACTIVATE_API_KEY or
+                Config.ONLINESIM_API_KEY or getattr(Config, 'GETSMS_API_KEY', '') or
+                getattr(Config, 'HERO_SMS_API_KEY', '')
+            )
+            if progress and account_task:
+                progress.update(account_task,
+                                description="[bold yellow]QR challenge — trying QR→SMS downgrade...[/]")
+            try:
+                from core.qr_downgrade import downgrade_qr_to_sms
+                success, method = await downgrade_qr_to_sms(
+                    page, is_mobile=is_mobile, use_sms_api=sms_api_available,
+                    progress=progress, account_task=account_task)
+                if success:
+                    logger.info(f"QR challenge defeated via downgrade: {method}")
+                    return True, method, False
+                logger.warning(f"QR downgrade attempt failed ({method}) — "
+                               f"falling back to legacy QR handling")
+            except Exception as e:
+                logger.warning(f"QR downgrade crashed: {e} — falling back")
+
         # A QR challenge means Google wants a physical phone to scan it
         # ("Verify some info before creating your account ... preventing abuse
         # from computer programs"). There is no automated way through it.
@@ -905,7 +936,8 @@ async def handle_verification(page, is_mobile=False, use_sms_api=False, progress
 
         sms_available = use_sms_api and bool(
             Config.FIVESIM_API_KEY or Config.SMS_ACTIVATE_API_KEY or
-            Config.ONLINESIM_API_KEY or getattr(Config, 'GETSMS_API_KEY', '')
+            Config.ONLINESIM_API_KEY or Config.GETSMS_API_KEY or
+            Config.HERO_SMS_API_KEY
         )
 
         success, method = await handle_phone_page(page, is_mobile, sms_available)
