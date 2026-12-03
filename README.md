@@ -637,6 +637,94 @@ python semi_auto_test.py --proxy 127.0.0.1:8888 --manual-scan
 
 ---
 
+## ⚡ 一键流（One-Tap Flow）· ADB 直触版 — 2026-12-03 实测跑通
+
+「半自动注册工作流」的升级版。**手机端不再扫二维码**：脚本从桌面 crossflow 页
+提取 `intent://` 设备验证链接后，直接经 **ADB 在手机上唤起 GMS 验证界面**。
+手机端唯一动作 = 在 GMS 弹窗上**点一次确认**。
+
+```
+说「跑一键流」即执行:
+    python semi_auto_test.py --proxy 127.0.0.1:7897 --manual-scan
+```
+
+### 流程分工
+
+| 步骤 | 执行者 |
+|------|--------|
+| 打开注册页 → 姓名/生日/性别/用户名/密码 | 脚本 |
+| 提交密码 → 到达设备验证页 → 提取 intent 链接 | 脚本 |
+| **ADB `am start` 唤起手机 GMS 设备验证界面** | 脚本 |
+| **在 GMS 界面点一次确认** | 人（唯一手动步骤） |
+| crossflow 推进 → 恢复邮箱(跳过) → 恢复同意(跳过) → 确认页 | 脚本 |
+| 确认邮箱(Next) → 条款页(I agree) → myaccount 确认 → 保存 | 脚本 |
+
+### 前置条件
+
+| 组件 | 说明 |
+|------|------|
+| 手机经 USB 连接 PC（`adb devices` 可见） | intent 直触的通道；扫码路径不再需要 |
+| **手机能上网** | 蜂窝数据 / 有线（扩展坞+OTG）皆可；WiFi 坏也可跑 |
+| **手机屏幕解锁** | 锁屏下 GMS 验证界面不显示 |
+| Clash 代理 | `--proxy 127.0.0.1:7897`（出口 IP 别用已被标记的节点） |
+
+> 若 ADB 不可用，脚本自动回退到**扫码路径**（渲染二维码 → 手机扫 → 
+> `http://<LAN-IP>:8899/gms` 跳转）——此时要求手机浏览器支持 `intent://`
+> （vivo/iQOO 自带浏览器**不支持**，会静默丢弃链接；Chrome 支持）。
+
+### 为什么必须 ADB 直触（两个实测结论）
+
+1. **vivo/iQOO 自带浏览器丢弃 `intent://` 链接**：扫码后浏览器能打开
+   `/gms` 跳转页，但自动跳转（`window.location.href='intent://…'`）和
+   手动点击按钮都无效——整个浏览器跳转环节在 vivo 系机器上不可用。
+2. **`am start -d 'intent://…'` 不解析 intent URI**（报 
+   `unable to resolve Intent`）。必须拆解成 https URL + 目标包名：
+   ```bash
+   am start -a android.intent.action.VIEW \
+            -c android.intent.category.BROWSABLE \
+            -d 'https://accounts.google.com/devicephoneverification/begin?…' \
+            -p com.google.android.gms
+   ```
+   （`semi_auto_test.py` 的 `_fire_gms_intent_via_adb()` 已自动完成拆解）
+
+### 扫码设备清单（各自独立配额，约 2-5 次/24h 滚动窗口）
+
+| 设备 | GMS 状态 | 路径 |
+|------|---------|------|
+| iQOO Neo5S（vivo/PD2154, Android 14） | ✅ 系统预装 GMS 23.25.18，**Play 认证通过** | 一键流（ADB 直触） |
+| 手机①（原生 GMS） | ✅ 已认证 | 扫码 / 一键流 |
+| 小米 Note 8 Pro | ⚠️ 侧载 GMS 22.06，**未认证**（验证卡死） | 解锁 BL 刷国际版后可用 |
+
+### 配套诊断工具
+
+| 文件 | 用途 |
+|------|------|
+| `switch_node.py` | 切换 Clash `Proxies` 组节点 + 出口 IP 验证 |
+| `diag_scan_iqoo.py` | 手机端扫码诊断（网络/账号/GMS 日志） |
+| `watch_ethernet.py` | USB 转 RJ45 / 扩展坞有线网络实时监视 |
+| `probe_otg*.py` | vivo OTG 开关置灰诊断（Type-C 被 adb/mtp 占用时不可用） |
+| `diag_login.py` | 登录页真实状态抓取（URL/输入框/截图） |
+| `check_account3.py` | 账号存在性登录验证（已适配 Google 2025+ 页面） |
+
+### 已产出账号
+
+| 账号 | 日期 | 流程 |
+|------|------|------|
+| `saranada5704@gmail.com` | 2026-12-02 | 扫码流（手动点条款） |
+| `laurenrobinson4980@gmail.com` | 2026-12-03 | **一键流**（全自动收尾）✅ |
+
+### 已知坑位速查
+
+| 现象 | 原因 | 处理 |
+|------|------|------|
+| 手机弹 GMS 后卡住 | 手机没网 | 检查蜂窝数据/有线（`curl https://www.google.com` 应 200/302） |
+| 扫码后浏览器不跳转 | vivo 浏览器不支持 intent:// | 用一键流（ADB 直触） |
+| OTG 开关灰色 | Type-C 被电脑占用（adb/mtp） | 拔 USB 线后再开 OTG |
+| 登录页"邮箱框未渲染" | Google 改版：`type="text" id="identifierId"` | 已修复（`#identifierId`） |
+| 会话 20 分钟超时 | 扫码/确认太慢 | 重跑即可，用户名会自动换 |
+
+---
+
 ## ⚠️ Legal Disclaimer
 > **Important — Read before using**
 
