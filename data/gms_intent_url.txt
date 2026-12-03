@@ -1,1 +1,0 @@
-intent://accounts.google.com/devicephoneverification/begin?hl=en&flow=browser&plt=AKgnsbvY2udFwkpMmIm8L6ftEVZTVTLSQqQkwQnbAn8uKYGQrb5rGEB87Yl6H7jxo0uDzOEKG-t_w9gkiiTneJnnpFuYJv9LHm2bGrlK1qHDa4pSTP6RwMIrE8ZH5fpUqEiIl2M3F6qSYQ9sBDPAnQ8Q6M-SzzKBYw&dsh=S1728835904:1796302387459327#Intent;scheme=https;package=com.google.android.gms;action=android.intent.action.VIEW;end

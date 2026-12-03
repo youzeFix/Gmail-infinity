@@ -82,3 +82,11 @@ data/browser_state.json
 data/browser_state_fp.json
 data/rpc_capture_*.json
 data/rpc_capture_live.json
+
+# sensitive / runtime artifacts
+config/proxies.txt
+data/database.db
+data/gms_intent_url.txt
+data/*.png
+*.png.bak
+
