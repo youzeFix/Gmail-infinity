@@ -69,7 +69,11 @@ async def run():
             await page.goto("https://accounts.google.com/signin/v2/identifier"
                             "?flowName=GlifWebSignIn&hl=en",
                             timeout=45000, wait_until="domcontentloaded")
-            email = await find_visible(page, ['input[type="email"]'], 30000)
+            # Google 2025+ 登录页: 邮箱框是 <input type="text" id="identifierId">
+            # （不再是 type="email"，老选择器会永远匹配不到）
+            email = await find_visible(
+                page, ['#identifierId', 'input[name="identifier"]',
+                       'input[type="email"]'], 30000)
             if not email:
                 log.warning("邮箱输入框未渲染 — 重载页面")
                 continue
@@ -105,6 +109,18 @@ async def run():
             log.info(f"登录后 url={url[:80]}")
             log.info(f"页面: {text[:150]}")
 
+            # 密码通过后的 passkey/两步验证 speedbump 也算登录成功
+            if "speedbump" in url or "passkeyenrollment" in url:
+                log.info(f"✅✅ 密码已验证通过（passkey 引导页）: {USERNAME}@gmail.com")
+                # 尝试跳过 passkey 引导，直达账号页
+                await click_first(page, ["button:has-text('Not now')",
+                                         "button:has-text('Skip')",
+                                         "button:has-text('Cancel')",
+                                         "button:has-text('以后再说')"])
+                await page.wait_for_timeout(8000)
+                log.info(f"跳过后 url={page.url[:80]}")
+                await page.wait_for_timeout(12000)
+                return 0
             if "wrong password" in text or "密码不正确" in text:
                 log.error("❌ 密码错误")
                 return 1

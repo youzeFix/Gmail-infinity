@@ -941,14 +941,22 @@ async def run(args):
                 continue
 
             # ── GMS 扫码成功后的注册收尾（统一处理器）──────────────────
-            # 恢复邮箱/联系人/确认页/条款页 → 自动 Skip → Next → I agree
+            # 恢复邮箱/联系人/确认页/确认邮箱/条款页 → 自动 Skip → Next → I agree
+            # 注意: 确认邮箱页(confirm your email)在 confirmation 与条款页之间，
+            # 之前没被识别导致需要手动点 Next
             tail_hit = (any(s in text for s in (
                 "add recovery email", "add a recovery contact",
                 "review your account info", "privacy and terms",
-                "terms of service"))
+                "terms of service", "confirm your email", "confirm email",
+                "确认邮箱"))
                 or "/signup/addrecovery" in url
-                or "/signup/confirmation" in url)
-            if tail_hit:
+                or "/signup/confirmation" in url
+                or "/lifecycle/steps/signup/" in url)
+            # 安全阀: 若页面是验证码/手机号页，绝不自动点 Next（防止跳过验证）
+            tail_safe = not any(s in text for s in (
+                "verification code", "enter the code", "verify your phone",
+                "验证码", "get a verification code"))
+            if tail_hit and tail_safe:
                 log.info(f"[状态机] 注册收尾: {url[:65]}")
                 await _try_click(active, SKIP_SELECTORS + [
                     "button:has-text('I agree')", "button:has-text('同意')",
