@@ -175,6 +175,59 @@ class _GmsHandler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+ADB_BIN = (r"C:\Users\yozl\AppData\Local\Microsoft\WinGet\Packages"
+           r"\Google.PlatformTools_Microsoft.Winget.Source_8wekyb3d8bbwe"
+           r"\platform-tools\adb.exe")
+
+
+def _fire_gms_intent_via_adb(intent_url):
+    """用 ADB 直接在手机上触发 GMS 设备验证。
+
+    背景: vivo/iQOO 自带浏览器会静默丢弃 intent:// 链接（自动跳转和
+    手动点击都无效），所以拿手机上已连接的 ADB 直接 am start，
+    完全绕开浏览器环节。若 ADB 不可用则返回 False，走原扫码路径。
+    """
+    import subprocess as sp
+    try:
+        r = sp.run([ADB_BIN, "devices"], capture_output=True, text=True,
+                   encoding="utf-8", errors="replace", timeout=20)
+        serials = [l.split("\t")[0] for l in (r.stdout or "").splitlines()[1:]
+                   if "\tdevice" in l]
+        if not serials:
+            log.warning("[ADB] 无已连接设备 — 回退到手机扫码/浏览器路径")
+            return False
+        # intent:// URI 无法直接经 am -d 触发 (am 不解析 intent scheme,
+        # 会报 "unable to resolve Intent")，必须拆成 https URL + 目标包名:
+        #   intent://accounts.google.com/...#Intent;scheme=https;
+        #   package=com.google.android.gms;action=...VIEW;end
+        # → am start -a VIEW -d 'https://accounts.google.com/...' -p com.google.android.gms
+        https_url = intent_url
+        if intent_url.startswith("intent://"):
+            https_url = ("https://" + intent_url[len("intent://"):].split(
+                "#Intent;", 1)[0])
+        for s in serials:
+            # URL 含 ? & # 等 shell 特殊字符，用单引号包住；BROWSABLE 类别
+            # 模拟浏览器触发，包名直指 GMS
+            sp.run([ADB_BIN, "-s", s, "shell",
+                    "am start -a android.intent.action.VIEW"
+                    " -c android.intent.category.BROWSABLE"
+                    f" -d '{https_url}' -p com.google.android.gms"],
+                   capture_output=True, text=True, encoding="utf-8",
+                   errors="replace", timeout=30)
+        log.info(f"[ADB] 已在 {len(serials)} 台设备上直接触发 GMS 设备验证"
+                 f"（intent 链接绕过浏览器）")
+        try:
+            os.makedirs("data", exist_ok=True)
+            with open("data/gms_intent_url.txt", "w", encoding="utf-8") as f:
+                f.write(intent_url)
+        except Exception:
+            pass
+        return True
+    except Exception as e:  # noqa: BLE001
+        log.warning(f"[ADB] intent 直接触发失败（回退扫码路径）: {e}")
+        return False
+
+
 def start_gms_server():
     try:
         srv = http.server.ThreadingHTTPServer(("0.0.0.0", GMS_SERVER_PORT),
@@ -613,7 +666,9 @@ async def run(args):
                                 pass
                         if intent_url:
                             GMS_STATE["intent_url"] = intent_url
-                            # 渲染 GMS 扫码二维码覆盖层
+                            # ── 优先: ADB 直接触发（绕开 vivo 浏览器不支持 intent://）──
+                            adb_fired = _fire_gms_intent_via_adb(intent_url)
+                            # 渲染 GMS 扫码二维码覆盖层（作为 ADB 失败时的备用）
                             import qrcode
                             lan_ip = _get_lan_ip()
                             scan_url = (f"http://{lan_ip}:{GMS_SERVER_PORT}"
@@ -650,8 +705,11 @@ async def run(args):
                                 }""", data_url)
                             banner(f"📱 请用 Android 手机扫描页面上新出现的二维码"
                                    f"（GMS 原生认证，无需短信）\n"
-                                   f"    备用: 手机浏览器访问 http://{lan_ip}:{GMS_SERVER_PORT}/gms")
-                            log.warning("[状态机] GMS 扫码模式 — 等待手机端 GMS 认证完成…")
+                                   f"    备用: 手机浏览器访问 http://{lan_ip}:{GMS_SERVER_PORT}/gms"
+                                   + ("    [ADB] 已直接触发手机端 GMS ✓"
+                                      if adb_fired else ""))
+                            log.warning("[状态机] GMS 扫码模式 — 等待手机端 GMS 认证完成…"
+                                        + ("（ADB 已触发，无需扫码）" if adb_fired else ""))
                         else:
                             banner("请用真实手机扫描页面上的二维码完成验证"
                                    "（页面上的 g.co/verify/ 链接也可以）；"
