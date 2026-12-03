@@ -90,3 +90,5 @@ data/gms_intent_url.txt
 data/*.png
 *.png.bak
 
+iqoo_statusbar.png
+*.png
