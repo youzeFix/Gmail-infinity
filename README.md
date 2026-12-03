@@ -719,9 +719,22 @@ python semi_auto_test.py --proxy 127.0.0.1:8888 --manual-scan
 |------|------|------|
 | 手机弹 GMS 后卡住 | 手机没网 | 检查蜂窝数据/有线（`curl https://www.google.com` 应 200/302） |
 | 扫码后浏览器不跳转 | vivo 浏览器不支持 intent:// | 用一键流（ADB 直触） |
+| `unable to resolve Intent` | 页面给的是 `g.co/verify` 短链 | 已修复：同会话新标签页解析出真链（`_resolve_intent_from_shortlink`） |
+| 收尾页被误点破坏会话 | `/lifecycle/steps/signup/*` 通配命中 crossflow 验证页 | 已修复：crossflow/设备验证页列入排除名单 |
+| 手机"没弹"GMS | 屏幕熄了（Activity 后台打开随即关闭） | 已修复：触发前 `KEYCODE_WAKEUP`；保持解锁 |
 | OTG 开关灰色 | Type-C 被电脑占用（adb/mtp） | 拔 USB 线后再开 OTG |
 | 登录页"邮箱框未渲染" | Google 改版：`type="text" id="identifierId"` | 已修复（`#identifierId`） |
 | 会话 20 分钟超时 | 扫码/确认太慢 | 重跑即可，用户名会自动换 |
+
+### 配额现状（2026-12-03 收盘）
+
+| 设备 | 当日状态 |
+|------|---------|
+| iQOO Neo5S | ⛔ 触顶（成功 1 条 laurenrobinson4980 + 多次测试触发） |
+| 手机① | ⛔ 触顶（11:34 用尽） |
+| 小米 Note 8 Pro | 未认证不可用（等 BL 解锁刷国际版） |
+
+两台设备配额均为 24h 滚动窗口——**次日同时段自动恢复**。
 
 ---
 

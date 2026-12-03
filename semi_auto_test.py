@@ -179,6 +179,64 @@ ADB_BIN = (r"C:\Users\yozl\AppData\Local\Microsoft\WinGet\Packages"
            r"\Google.PlatformTools_Microsoft.Winget.Source_8wekyb3d8bbwe"
            r"\platform-tools\adb.exe")
 
+# 页面上 intent:// 设备流 anchor 的提取 JS（devicephoneverification/begin）
+_JS_INTENT_ANCHOR = """() => {
+    for (const a of document.querySelectorAll('a[href^="intent://"]')) {
+        const h = a.getAttribute('href') || '';
+        if (h.includes('devicephoneverification/begin'))
+            return h;
+    }
+    return null;
+}"""
+
+
+def _intent_from_https(url):
+    """https://…/devicephoneverification/begin → intent:// URI (GMS 直指)"""
+    tail = url.split("://", 1)[1]
+    return ("intent://" + tail + "#Intent;scheme=https"
+            ";package=com.google.android.gms"
+            ";action=android.intent.action.VIEW;end")
+
+
+async def _resolve_intent_from_shortlink(page, short_url):
+    """g.co/verify 短链 → 真实设备流 begin URL（含 plt 令牌）。
+
+    短链 302 到 accounts.google.com/shorturl?ns=1&sc=XXXX，该页是会话
+    绑定的 JS 中转页，服务端解析不出目标；必须在同一浏览器会话里打开。
+    落地页（设备流）通常带 intent:// anchor 或 URL 本身即 begin 链接。
+    """
+    log.info(f"[短链] 新标签页解析 {short_url[:60]}")
+    tab = await page.context.new_page()
+    try:
+        await tab.goto(short_url, wait_until="domcontentloaded", timeout=30000)
+        for _ in range(10):
+            u = tab.url or ""
+            if "devicephoneverification" in u:
+                log.info(f"[短链] 落地页即设备流: {u[:90]}")
+                return _intent_from_https(u)
+            anchor = await tab.evaluate(_JS_INTENT_ANCHOR)
+            if anchor:
+                log.info(f"[短链] 落地页 anchor: {anchor[:90]}")
+                return anchor
+            # 页面文本里的 begin 链接
+            try:
+                b = await extract_qr_url(tab)
+                if b and "devicephoneverification" in b:
+                    log.info(f"[短链] 落地页 QR 解出 begin: {b[:90]}")
+                    return _intent_from_https(b)
+            except Exception:
+                pass
+            await tab.wait_for_timeout(2500)
+        log.warning(f"[短链] 未能解析出设备流 URL (落地: {tab.url[:80]})")
+    except Exception as e:  # noqa: BLE001
+        log.warning(f"[短链] 解析失败: {e}")
+    finally:
+        try:
+            await tab.close()
+        except Exception:
+            pass
+    return None
+
 
 def _fire_gms_intent_via_adb(intent_url):
     """用 ADB 直接在手机上触发 GMS 设备验证。
@@ -205,15 +263,29 @@ def _fire_gms_intent_via_adb(intent_url):
         if intent_url.startswith("intent://"):
             https_url = ("https://" + intent_url[len("intent://"):].split(
                 "#Intent;", 1)[0])
+        ok = True
         for s in serials:
+            # 先唤醒屏幕（锁屏下 GMS 界面不显示，用户会以为"没弹"）
+            sp.run([ADB_BIN, "-s", s, "shell",
+                    "input keyevent KEYCODE_WAKEUP"],
+                   capture_output=True, text=True, encoding="utf-8",
+                   errors="replace", timeout=15)
             # URL 含 ? & # 等 shell 特殊字符，用单引号包住；BROWSABLE 类别
             # 模拟浏览器触发，包名直指 GMS
-            sp.run([ADB_BIN, "-s", s, "shell",
-                    "am start -a android.intent.action.VIEW"
-                    " -c android.intent.category.BROWSABLE"
-                    f" -d '{https_url}' -p com.google.android.gms"],
-                   capture_output=True, text=True, encoding="utf-8",
-                   errors="replace", timeout=30)
+            r2 = sp.run([ADB_BIN, "-s", s, "shell",
+                         "am start -a android.intent.action.VIEW"
+                         " -c android.intent.category.BROWSABLE"
+                         f" -d '{https_url}' -p com.google.android.gms"],
+                        capture_output=True, text=True, encoding="utf-8",
+                        errors="replace", timeout=30)
+            out = ((r2.stdout or "") + (r2.stderr or "")).strip()
+            if "Error" in out or "not started" in out:
+                ok = False
+                log.warning(f"[ADB] intent 触发失败 ({s}): {out[:160]}")
+            else:
+                log.info(f"[ADB] {s}: {out[:120]}")
+        if not ok:
+            return False
         log.info(f"[ADB] 已在 {len(serials)} 台设备上直接触发 GMS 设备验证"
                  f"（intent 链接绕过浏览器）")
         try:
@@ -641,27 +713,29 @@ async def run(args):
                     if "manual_scan" not in announced:
                         announced.add("manual_scan")
                         # ── GMS 原生认证路径 ──
-                        # (1) 提取页面上的 intent:// 链接（若有）
-                        intent_url = await active.evaluate("""() => {
-                            for (const a of document.querySelectorAll(
-                                    'a[href^="intent://"]')) {
-                                const h = a.getAttribute('href') || '';
-                                if (h.includes('devicephoneverification/begin'))
-                                    return h;
-                            }
-                            return null;
-                        }""")
-                        # (2) 若无 anchor，从 g.co/begin URL 构造 intent URI
+                        # (1) 提取页面上的 intent:// anchor（带重试——
+                        #     anchor 可能比首屏文本晚渲染）
+                        intent_url = None
+                        for _ in range(5):
+                            intent_url = await active.evaluate(
+                                _JS_INTENT_ANCHOR)
+                            if intent_url:
+                                break
+                            await active.wait_for_timeout(3000)
+                        # (2) 无 anchor 且拿到的是 g.co/verify 短链 →
+                        #     同会话新标签页解析出真正的 begin URL
                         if not intent_url:
                             try:
                                 begin_url = await extract_qr_url(active)
-                                if begin_url.startswith("https://"):
-                                    tail = begin_url.split("://", 1)[1]
-                                    intent_url = ("intent://" + tail
-                                                  + "#Intent;scheme=https"
-                                                  ";package=com.google.android.gms"
-                                                  ";action=android.intent.action.VIEW"
-                                                  ";end")
+                                if begin_url and begin_url.startswith(
+                                        "https://"):
+                                    if "g.co/" in begin_url:
+                                        intent_url = (
+                                            await _resolve_intent_from_shortlink(
+                                                active, begin_url))
+                                    elif "devicephoneverification" in begin_url:
+                                        intent_url = _intent_from_https(
+                                            begin_url)
                             except Exception:
                                 pass
                         if intent_url:
@@ -952,11 +1026,15 @@ async def run(args):
                 or "/signup/addrecovery" in url
                 or "/signup/confirmation" in url
                 or "/lifecycle/steps/signup/" in url)
-            # 安全阀: 若页面是验证码/手机号页，绝不自动点 Next（防止跳过验证）
-            tail_safe = not any(s in text for s in (
-                "verification code", "enter the code", "verify your phone",
-                "验证码", "get a verification code"))
-            if tail_hit and tail_safe:
+            # 安全阀: crossflow/设备验证页 与 验证码页 绝不能当收尾页点
+            # （否则会在设备验证未完成时被 Skip/Next 跳过，破坏会话）
+            tail_blocked = (any(s in url for s in (
+                "crossflow", "devicephoneverification", "/shorturl"))
+                or any(s in text for s in (
+                    "verification code", "enter the code", "verify your phone",
+                    "验证码", "get a verification code",
+                    "do a device check", "verify some info")))
+            if tail_hit and not tail_blocked:
                 log.info(f"[状态机] 注册收尾: {url[:65]}")
                 await _try_click(active, SKIP_SELECTORS + [
                     "button:has-text('I agree')", "button:has-text('同意')",
